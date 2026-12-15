@@ -344,18 +344,24 @@ export const chat = {
 // RCA Copilot API
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Force revalidation so a browser never replays a stale cached RCA response. */
+const NO_CACHE = { "Cache-Control": "no-cache", Pragma: "no-cache" };
+
 export const rca = {
   /** Run a root cause analysis. Can take a while: it includes local LLM calls. */
   async analyze(body: IncidentRequest): Promise<RCAResult> {
     const response: AxiosResponse<RCAResult> = await apiClient.post("/rca/analyze", body, {
       timeout: 5 * 60 * 1000,
+      headers: NO_CACHE,
     });
     return response.data;
   },
 
   /** Health of every enabled evidence source. */
   async connectorsHealth(): Promise<ConnectorHealth[]> {
-    const response: AxiosResponse<ConnectorHealth[]> = await apiClient.get("/rca/connectors/health");
+    const response: AxiosResponse<ConnectorHealth[]> = await apiClient.get("/rca/connectors/health", {
+      headers: NO_CACHE,
+    });
     return response.data;
   },
 };
