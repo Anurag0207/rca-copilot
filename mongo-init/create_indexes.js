@@ -25,7 +25,7 @@ db.olist_customers_dataset.createIndex({ customer_id: 1 });
 
 db.product_category_name_translation.createIndex({ product_category_name: 1 });
 
-print('NL Insight: join-key indexes created on ecommerce_db');
+print('RCA Copilot: join-key indexes created on ecommerce_db');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // retail_warehouse_db — "Retail Data Warehouse – 12 Table 1M+ Rows Dataset"
@@ -80,4 +80,4 @@ db.shipments.createIndex({ order_id: 1 });
 
 db.returns.createIndex({ order_item_id: 1 });
 
-print('NL Insight: join-key indexes created on retail_warehouse_db');
+print('RCA Copilot: join-key indexes created on retail_warehouse_db');

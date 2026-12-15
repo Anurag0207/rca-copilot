@@ -210,8 +210,8 @@ export default function Dashboard(): React.JSX.Element {
             </div>
           )}
 
-          {/* RCA Copilot entry point */}
-          <button style={s.rcaLink} onClick={() => navigate("/rca")}>
+          {/* Back to the RCA Copilot landing screen */}
+          <button style={s.rcaLink} onClick={() => navigate("/")}>
             RCA Copilot
           </button>
 

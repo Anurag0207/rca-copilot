@@ -1,4 +1,4 @@
-# High-Level Design — NL-to-Data Insight Platform
+# High-Level Design — RCA Copilot
 
 **Version:** 0.1  
 **Date:** 2026-06-30  

@@ -1,5 +1,5 @@
 """
-Application configuration for the NL-to-Data Insight Platform.
+Application configuration for RCA Copilot.
 
 All runtime settings are loaded from environment variables (or a .env file in
 development). Secrets are never hardcoded — they must be supplied via the

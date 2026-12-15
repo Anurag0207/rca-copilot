@@ -1,4 +1,4 @@
-# Frontend Dockerfile — NL-to-Data Insight Platform
+# Frontend Dockerfile — RCA Copilot
 #
 # Multi-stage build:
 #   builder — installs Node deps and builds the Vite production bundle

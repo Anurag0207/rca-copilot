@@ -1,4 +1,4 @@
-# docker-compose.yml — NL-to-Data Insight Platform
+# docker-compose.yml — RCA Copilot
 #
 # Brings up six services in one command:
 #   backend   — FastAPI app (Python 3.11) + mermaid-cli diagram generation

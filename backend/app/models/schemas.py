@@ -1,5 +1,5 @@
 """
-Pydantic API schemas and internal dataclasses for the NL-to-Data Insight Platform.
+Pydantic API schemas and internal dataclasses for RCA Copilot.
 
 SECTION A — Internal dataclasses (not exposed via API):
   ColumnMeta, TableMeta, SchemaContext, ParsedIntent, QueryPlan,

@@ -75,7 +75,7 @@ export default function SessionHistory({
             />
           </svg>
         </div>
-        <span style={s.wordmark}>NL Data Insight</span>
+        <span style={s.wordmark}>RCA Copilot</span>
         <button
           type="button"
           className="theme-toggle"

@@ -1,14 +1,16 @@
 # RCA Copilot
 
-A source-agnostic root cause analysis accelerator, built on top of the NL-to-Data
-Insight platform (its FastAPI backend, local Ollama LLM, Mongo connector and React
-shell are reused). Give it an incident (service, time window, symptom) and it pulls
+A source-agnostic root cause analysis accelerator (FastAPI backend, local Ollama LLM, pluggable evidence connectors and a React UI). Give it an incident (service, time window, symptom) and it pulls
 evidence from every enabled source in parallel, correlates it deterministically,
 and asks a local LLM to rank evidence-backed root causes.
 
 The original natural-language-to-chart product is documented further down and still works.
 
 ## How it works
+
+![RCA Copilot console: cross-source timeline and ranked root causes with cited evidence](docs/rca-console.png)
+
+*Synthetic demo incident (`scripts/seed_incident.py`), not production data.*
 
 ```
  Incident (service, start, end, symptom)
@@ -173,7 +175,7 @@ A shareable summary with measured counts and the numbers above is in [docs/PROJE
 
 ---
 
-# NL-to-Data Insight Platform (original product)
+# Natural-language data chat (bundled module)
 
 An agentic AI-powered web application that lets users query a data warehouse
 in plain English and download results as chart images (PNG), PDF reports, or
@@ -242,7 +244,7 @@ module-level specifications, class signatures, and sequence diagrams.
 ## Project Structure
 
 ```
-nl-data-insight/
+rca-copilot/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py               FastAPI entry point

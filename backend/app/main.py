@@ -1,5 +1,5 @@
 """
-FastAPI application entry point for the NL-to-Data Insight Platform.
+FastAPI application entry point for RCA Copilot.
 
 Creates the application via the factory function ``create_app()``. The module-level
 ``app`` variable is the ASGI entry point used by uvicorn:
@@ -61,7 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     settings = get_settings()
     logger.info(
-        "Starting NL-to-Data Insight Platform",
+        "Starting RCA Copilot",
         environment=settings.ENVIRONMENT,
         ollama_model=settings.OLLAMA_MODEL,
         connector=settings.MCP_CONNECTOR_TYPE,
@@ -89,7 +89,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     yield  # application is running
 
-    logger.info("Shutting down NL-to-Data Insight Platform")
+    logger.info("Shutting down RCA Copilot")
     await redis_pool.aclose()
     await close_evidence_registry()
 
@@ -104,7 +104,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
 
     app = FastAPI(
-        title="NL-to-Data Insight Platform",
+        title="RCA Copilot",
         description=(
             "Query your data warehouse in plain English and download results "
             "as chart images, PDF reports, or PowerPoint decks. "

@@ -1,5 +1,5 @@
 /**
- * Vite configuration for the NL-to-Data Insight Platform frontend.
+ * Vite configuration for RCA Copilot frontend.
  *
  * Dev server proxies /api/* to the FastAPI backend so that CORS is not
  * an issue during local development. In production, the reverse proxy
@@ -23,11 +23,13 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      // Forward all /auth, /chat, /output requests to the FastAPI backend
+      // Forward /auth, /chat, /output and the RCA API requests to the FastAPI backend
       "/auth": backendProxy,
       "/chat": backendProxy,
       "/output": backendProxy,
       "/health": backendProxy,
+      // Only the RCA API paths: bare /rca is the React page.
+      "^/rca/(analyze|connectors)": backendProxy,
     },
   },
   build: {

@@ -1,4 +1,4 @@
-# Backend Dockerfile — NL-to-Data Insight Platform
+# Backend Dockerfile — RCA Copilot
 #
 # Multi-stage build:
 #   builder — installs Python dependencies into /install

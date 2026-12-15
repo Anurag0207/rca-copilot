@@ -1,5 +1,5 @@
 /**
- * API client for the NL-to-Data Insight Platform backend.
+ * API client for RCA Copilot backend.
  *
  * Wraps all backend REST endpoints with typed request/response interfaces.
  * Attaches the JWT access token to every request via an axios request interceptor.

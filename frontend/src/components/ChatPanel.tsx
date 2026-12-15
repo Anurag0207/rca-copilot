@@ -386,7 +386,7 @@ function AssistantCard({
             />
           </svg>
         </div>
-        <span style={s.cardName}>NL Data Insight</span>
+        <span style={s.cardName}>RCA Copilot</span>
         <span style={s.cardTs}>{fmtTime(message.timestamp)}</span>
       </div>
 

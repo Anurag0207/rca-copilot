@@ -10,7 +10,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 
 type Theme = "dark" | "light";
 
-const STORAGE_KEY = "nl-insight-theme";
+const STORAGE_KEY = "rca-copilot-theme";
 
 interface ThemeContextValue {
   theme: Theme;

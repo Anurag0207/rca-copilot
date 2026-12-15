@@ -1,4 +1,4 @@
-# NL-to-Data Insight Platform — backend dependencies
+# RCA Copilot — backend dependencies
 # Pin minor versions for reproducibility; allow patch updates
 
 # ── Web framework ──────────────────────────────────────────────────────────────

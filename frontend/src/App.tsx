@@ -6,12 +6,14 @@
  *
  * Route map:
  *   /login  → <Login />
- *   /       → <Dashboard />  (requires auth)
- *   /rca    → <Rca />        (requires auth)
- *   *       → redirect to /
+ *   /           → <Rca />        (requires auth; landing screen)
+ *   /data-chat  → <Dashboard />  (requires auth; natural-language data chat)
+ *   *           → redirect to /
+ *
+ * Not /chat or /rca/...: nginx proxies those prefixes to the API.
  */
 
-import React, { createContext, useCallback, useContext, useState } from "react";
+import React, { Component, createContext, useCallback, useContext, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { setAuthToken } from "./api/client";
@@ -74,6 +76,29 @@ function ProtectedRoute({ children }: { children: React.JSX.Element }): React.JS
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Error boundary: a render crash shows a message instead of a blank page
+// ─────────────────────────────────────────────────────────────────────────────
+
+class ErrorBoundary extends Component<{ children: React.ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  render(): React.ReactNode {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div style={{ padding: 32, color: "var(--color-text-primary)", fontFamily: "inherit" }}>
+        <h2>Something went wrong</h2>
+        <p style={{ color: "var(--color-text-muted)" }}>{this.state.error.message}</p>
+        <button onClick={() => window.location.assign("/")}>Reload</button>
+      </div>
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // App
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -81,26 +106,28 @@ export default function App(): React.JSX.Element {
   return (
     <ThemeProvider>
       <AuthProvider>
+        <ErrorBoundary>
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route
             path="/"
             element={
               <ProtectedRoute>
-                <Dashboard />
+                <Rca />
               </ProtectedRoute>
             }
           />
           <Route
-            path="/rca"
+            path="/data-chat"
             element={
               <ProtectedRoute>
-                <Rca />
+                <Dashboard />
               </ProtectedRoute>
             }
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </ErrorBoundary>
       </AuthProvider>
     </ThemeProvider>
   );

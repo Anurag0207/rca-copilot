@@ -86,7 +86,9 @@ export default function Rca(): React.JSX.Element {
   const loadHealth = useCallback(async (): Promise<void> => {
     setHealthError(null);
     try {
-      setHealth(await rca.connectorsHealth());
+      const data = await rca.connectorsHealth();
+      if (!Array.isArray(data)) throw new Error("unexpected health payload");
+      setHealth(data);
     } catch {
       setHealth(null);
       setHealthError("Couldn't load connector health.");
@@ -132,8 +134,8 @@ export default function Rca(): React.JSX.Element {
   return (
     <div style={s.root}>
       <div style={s.topBar}>
-        <button style={s.backBtn} onClick={() => navigate("/")}>
-          ← Chat
+        <button style={s.backBtn} onClick={() => navigate("/data-chat")}>
+          ← Data chat
         </button>
         <h1 style={s.title}>RCA Copilot</h1>
         <HealthStrip health={health} error={healthError} onRefresh={loadHealth} />

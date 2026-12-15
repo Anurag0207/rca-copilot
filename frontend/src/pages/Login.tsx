@@ -47,7 +47,7 @@ export default function Login(): React.JSX.Element {
               <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="#a78bfa" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </div>
-          <span style={s.logoText}>NL Data Insight</span>
+          <span style={s.logoText}>RCA Copilot</span>
         </div>
 
         <h1 style={s.heading}>

@@ -1,4 +1,4 @@
-# NL-to-Data Insight Platform — Startup Guide
+# RCA Copilot — Startup Guide
 
 Complete step-by-step instructions to bring the entire stack from zero to a running application.
 
@@ -141,7 +141,7 @@ Expected output: `200`
 Open a **new terminal window**, navigate to the backend, and activate the virtual environment:
 
 ```powershell
-cd C:\Users\anura\Downloads\nl-data-insight\backend
+cd rca-copilot\backend
 .\venv\Scripts\Activate.ps1
 ```
 
@@ -174,7 +174,7 @@ INFO  Query result             rows_returned=1  preview=[...]
 Open a **new terminal window**:
 
 ```powershell
-cd C:\Users\anura\Downloads\nl-data-insight\frontend
+cd rca-copilot\frontend
 npm run dev
 ```
 
@@ -243,12 +243,12 @@ docker start olist-mongodb nl_redis nl_pg
 ollama serve
 
 # 4. Backend (new terminal, venv)
-cd C:\Users\anura\Downloads\nl-data-insight\backend
+cd rca-copilot\backend
 .\venv\Scripts\Activate.ps1
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 # 5. Frontend (new terminal)
-cd C:\Users\anura\Downloads\nl-data-insight\frontend
+cd rca-copilot\frontend
 npm run dev
 ```
 
