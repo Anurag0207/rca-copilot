@@ -125,6 +125,9 @@ class Settings(BaseSettings):
     RCA_ZSCORE_THRESHOLD: float = 3.0
     RCA_MAX_RECORDS_PER_SOURCE: int = 2000
     RCA_RANKER_TIMEOUT_SECONDS: float = 90.0      # per ranker LLM call; one retry on timeout
+    RCA_PERSIST_ANALYSES: bool = True             # save each completed analysis for the user
+    RCA_RETENTION_DAYS: int = 30                  # saved analyses older than this are deleted
+    RCA_MAX_SAVED_PER_USER: int = 50              # newest N kept per user
     RCA_CHANGE_LOOKBACK_MINUTES: int = 15         # a change counts as "followed by an anomaly" within this
 
     # ── Elasticsearch connector ───────────────────────────────────────────────

@@ -92,8 +92,9 @@ services:
       # RCA Copilot. Hardcoded JSON for the same reason as MONGO_CONNECTIONS above;
       # add a {"name": "metrics", "type": "hive", ...} entry here once a Hive
       # cluster is reachable (HIVE_* vars above) — see README.
-      RCA_CONNECTORS:           '[{"name": "app-logs", "type": "elasticsearch"}, {"name": "deploys", "type": "mongodb", "options": {"database": "rca_demo", "collection": "deploy_events"}}]'
-      RCA_CONNECTOR_TIMEOUT_SECONDS: ${RCA_CONNECTOR_TIMEOUT_SECONDS:-60}
+      RCA_CONNECTORS:           '[{"name": "app-logs", "type": "elasticsearch"}, {"name": "deploys", "type": "mongodb", "options": {"database": "rca_demo", "collection": "deploy_events"}}, {"name": "metrics", "type": "mongodb", "options": {"database": "rca_demo", "collection": "service_metrics"}}]'
+      RCA_CONNECTOR_TIMEOUT_SECONDS: ${RCA_CONNECTOR_TIMEOUT_SECONDS:-120}
+      RCA_RANKER_TIMEOUT_SECONDS:    ${RCA_RANKER_TIMEOUT_SECONDS:-240}
       RCA_BASELINE_MINUTES:     ${RCA_BASELINE_MINUTES:-60}
       RCA_ZSCORE_THRESHOLD:     ${RCA_ZSCORE_THRESHOLD:-3.0}
       RCA_MAX_RECORDS_PER_SOURCE: ${RCA_MAX_RECORDS_PER_SOURCE:-2000}

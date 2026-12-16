@@ -1,11 +1,18 @@
-import React, { FormEvent, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { FormEvent, useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { auth } from "../api/client";
 import { useAuth } from "../App";
 
 export default function Login(): React.JSX.Element {
-  const { login } = useAuth();
+  const { login, token } = useAuth();
   const navigate = useNavigate();
+  // Where the user was heading before being sent here (keeps e.g. /?view=present).
+  const from = (useLocation().state as { from?: string } | null)?.from ?? "/";
+
+  // Already signed in (for example after a reload on /login): go straight on.
+  useEffect(() => {
+    if (token) navigate(from, { replace: true });
+  }, [token, from, navigate]);
 
   const [tab, setTab] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
@@ -26,7 +33,7 @@ export default function Login(): React.JSX.Element {
       }
       const tokenResponse = await auth.login(username, password);
       login(tokenResponse.access_token);
-      navigate("/", { replace: true });
+      navigate(from, { replace: true });
     } catch {
       setError(tab === "register" ? "Registration failed. Username or email may already exist." : "Invalid username or password.");
     } finally {

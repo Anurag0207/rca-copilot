@@ -13,10 +13,11 @@
  * Not /chat or /rca/...: nginx proxies those prefixes to the API.
  */
 
-import React, { Component, createContext, useCallback, useContext, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import React, { Component, createContext, useCallback, useContext, useEffect, useState } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 
-import { setAuthToken } from "./api/client";
+import { getAuthToken, setAuthToken } from "./api/client";
+import { readStoredToken, TOKEN_STORAGE_KEY } from "./api/session";
 import Dashboard from "./pages/Dashboard";
 import Login from "./pages/Login";
 import Rca from "./pages/Rca";
@@ -43,7 +44,19 @@ export function useAuth(): AuthContextValue {
 }
 
 function AuthProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => getAuthToken());
+
+  // Follow sign-in and sign-out in other tabs.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== TOKEN_STORAGE_KEY && event.key !== null) return;
+      const stored = readStoredToken();
+      setAuthToken(stored);
+      setToken(stored);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const login = useCallback((newToken: string) => {
     setToken(newToken);
@@ -69,8 +82,9 @@ function AuthProvider({ children }: { children: React.ReactNode }): React.JSX.El
 
 function ProtectedRoute({ children }: { children: React.JSX.Element }): React.JSX.Element {
   const { token } = useAuth();
+  const location = useLocation();
   if (!token) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   }
   return children;
 }

@@ -6,7 +6,7 @@
  * (nginx) handles this routing.
  */
 
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 // Backend runs under `uvicorn --reload`, which kills and restarts the Python
@@ -20,6 +20,11 @@ const backendProxy = { target: "http://localhost:8000", changeOrigin: true, agen
 
 export default defineConfig({
   plugins: [react()],
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
+  },
   server: {
     port: 5173,
     proxy: {
@@ -29,7 +34,7 @@ export default defineConfig({
       "/output": backendProxy,
       "/health": backendProxy,
       // Only the RCA API paths: bare /rca is the React page.
-      "^/rca/(analyze|connectors)": backendProxy,
+      "^/rca/(analyze|analyses|connectors)": backendProxy,
     },
   },
   build: {

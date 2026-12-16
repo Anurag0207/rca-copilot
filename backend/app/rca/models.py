@@ -171,3 +171,5 @@ class RCAResult(BaseModel):
         default=None, description="The ranker's explicit accept/reject verdict on the leading candidate"
     )
     timings_ms: dict[str, int] = Field(default_factory=dict)
+    analysis_id: str | None = Field(default=None, description="Id of the saved analysis; None when it was not saved")
+    completed_at: datetime | None = Field(default=None, description="When the analysis finished (UTC)")

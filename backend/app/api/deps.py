@@ -36,6 +36,7 @@ from app.llm.ollama_provider import OllamaProvider
 from app.mcp.registry import ConnectorRegistry
 from app.models.db import User
 from app.rca.engine import RCAEngine
+from app.rca.store import SqlAnalysisStore
 from app.utils.security import verify_token
 
 logger = structlog.get_logger(__name__)
@@ -255,6 +256,14 @@ def get_rca_engine(
     if _rca_engine is None:
         _rca_engine = RCAEngine(registry=registry, llm=llm, settings=settings)
     return _rca_engine
+
+
+def get_analysis_store(
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SqlAnalysisStore:
+    """User-scoped store for saved RCA analyses (retention and caps come from settings)."""
+    return SqlAnalysisStore(db, retention_days=settings.RCA_RETENTION_DAYS, max_per_user=settings.RCA_MAX_SAVED_PER_USER)
 
 
 async def close_evidence_registry() -> None:

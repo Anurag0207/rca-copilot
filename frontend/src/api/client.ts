@@ -5,13 +5,15 @@
  * Attaches the JWT access token to every request via an axios request interceptor.
  * Handles 401 responses by clearing the token and redirecting to the login page.
  *
- * Token storage: kept in module-level memory (not localStorage) to avoid XSS exposure.
+ * Token storage: module memory, mirrored to localStorage so reloads keep the session (see session.ts).
  *
  * Usage:
  *   import { apiClient, setAuthToken, auth, chat, output } from "./client";
  */
 
 import axios, { AxiosInstance, AxiosResponse } from "axios";
+import { normalizeRcaResult } from "./rcaAdapter";
+import { readStoredToken, writeStoredToken } from "./session";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Type definitions matching backend Pydantic schemas
@@ -97,14 +99,16 @@ export interface MessageRequest {
 // Axios instance
 // ─────────────────────────────────────────────────────────────────────────────
 
-let _authToken: string | null = null;
+// Restored from storage so a reload stays signed in; see api/session.ts for the trade-offs.
+let _authToken: string | null = readStoredToken();
 
-/** Set the JWT to be attached to all subsequent requests. */
+/** Set the JWT to be attached to all subsequent requests, and persist it (null signs out). */
 export function setAuthToken(token: string | null): void {
   _authToken = token;
+  writeStoredToken(token);
 }
 
-/** Return the current in-memory JWT. */
+/** Return the current JWT. */
 export function getAuthToken(): string | null {
   return _authToken;
 }
@@ -258,6 +262,25 @@ export interface RCAResult {
   source_failures: Record<string, string>;
   warnings: string[];
   timings_ms: Record<string, number>;
+  /** Id of the saved analysis; null when it was not saved. */
+  analysis_id?: string | null;
+  /** When the analysis finished (ISO, UTC). Preserved when a saved analysis is reopened. */
+  completed_at?: string | null;
+}
+
+/** One row of the saved-analyses list. */
+export interface AnalysisSummary {
+  id: string;
+  completed_at: string;
+  service: string;
+  start: string;
+  end: string;
+  symptom: string;
+  hypothesis_count: number;
+  /** Records collected across all sources. */
+  evidence_count: number;
+  top_hypothesis: string | null;
+  top_confidence: number | null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -347,14 +370,43 @@ export const chat = {
 /** Force revalidation so a browser never replays a stale cached RCA response. */
 const NO_CACHE = { "Cache-Control": "no-cache", Pragma: "no-cache" };
 
+/** Analysis runs local-LLM calls; nginx allows up to 300 s, so give the client the same budget. */
+export const RCA_ANALYZE_TIMEOUT_MS = 5 * 60 * 1000;
+
 export const rca = {
-  /** Run a root cause analysis. Can take a while: it includes local LLM calls. */
-  async analyze(body: IncidentRequest): Promise<RCAResult> {
+  /**
+   * Run a root cause analysis. Can take a while: it includes local LLM calls.
+   * Pass an AbortSignal to let the user cancel the request.
+   */
+  async analyze(body: IncidentRequest, signal?: AbortSignal): Promise<RCAResult> {
     const response: AxiosResponse<RCAResult> = await apiClient.post("/rca/analyze", body, {
-      timeout: 5 * 60 * 1000,
+      timeout: RCA_ANALYZE_TIMEOUT_MS,
       headers: NO_CACHE,
+      signal,
     });
+    return normalizeRcaResult(response.data);
+  },
+
+  /** Your saved analyses, newest first. */
+  async listAnalyses(limit = 20): Promise<AnalysisSummary[]> {
+    const response: AxiosResponse<AnalysisSummary[]> = await apiClient.get("/rca/analyses", { params: { limit }, headers: NO_CACHE });
     return response.data;
+  },
+
+  /** A saved analysis exactly as it was returned, with its original completion time. */
+  async getAnalysis(id: string, signal?: AbortSignal): Promise<RCAResult> {
+    const response: AxiosResponse<RCAResult> = await apiClient.get(`/rca/analyses/${encodeURIComponent(id)}`, { headers: NO_CACHE, signal });
+    return normalizeRcaResult(response.data);
+  },
+
+  async deleteAnalysis(id: string): Promise<void> {
+    await apiClient.delete(`/rca/analyses/${encodeURIComponent(id)}`);
+  },
+
+  /** Delete all of your saved analyses; returns how many were removed. */
+  async clearAnalyses(): Promise<number> {
+    const response: AxiosResponse<{ deleted: number }> = await apiClient.delete("/rca/analyses");
+    return response.data.deleted;
   },
 
   /** Health of every enabled evidence source. */

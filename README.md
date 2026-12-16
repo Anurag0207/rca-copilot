@@ -1,16 +1,19 @@
 # RCA Copilot
 
-A source-agnostic root cause analysis accelerator (FastAPI backend, local Ollama LLM, pluggable evidence connectors and a React UI). Give it an incident (service, time window, symptom) and it pulls
-evidence from every enabled source in parallel, correlates it deterministically,
-and asks a local LLM to rank evidence-backed root causes.
+A source-agnostic root cause analysis accelerator (FastAPI backend, local Ollama LLM, pluggable evidence connectors and a React UI). Give it an incident (service, time window, symptom) and it runs three stages:
+**collect** (a local LLM plans one query per source and the sources are queried in parallel),
+**correlate** (a deterministic timeline and anomaly pass, no LLM) and
+**rank** (a local LLM ranks root-cause hypotheses over cited evidence).
 
 The original natural-language-to-chart product is documented further down and still works.
 
 ## How it works
 
-![RCA Copilot console: cross-source timeline and ranked root causes with cited evidence](docs/rca-console.png)
+![RCA Copilot Presentation mode: incident headline, KPI strip and cross-source timeline](docs/rca-presentation-timeline.png)
 
-*Synthetic demo incident (`scripts/seed_incident.py`), not production data.*
+![RCA Copilot Presentation mode: the top-ranked, suspected cause with its before-and-after configuration change and supporting evidence](docs/rca-presentation-explanation.png)
+
+*Presentation mode over one saved analysis of the synthetic demo incident from `scripts/seed_incident.py` (not production data). The 80% is the language model's own reported confidence for that one hypothesis; it is not the accuracy figure in [Evaluation](#evaluation). Hypotheses are suspected causes and are never verified automatically.*
 
 ```
  Incident (service, start, end, symptom)
@@ -49,12 +52,57 @@ The original natural-language-to-chart product is documented further down and st
 Backend code: `backend/app/connectors/` (source layer), `backend/app/rca/` (engine),
 `backend/app/api/routes/rca.py` (API). Frontend: `frontend/src/pages/Rca.tsx` (route `/rca`).
 
+### The investigation workspace
+
+The UI is laid out to match the three stages above. The overview strip, timeline and hypotheses are all
+derived from what `/rca/analyze` returns; nothing is estimated client-side.
+
+- **Collect** shows up as the *Query inspector* tab: the query each source ran, planned by the language model
+  (or the fallback default), with duration, record count, connection status and the raw formatted query.
+- **Correlate** is deterministic and drives the *overview strip* (anomalies, peak error rate, changes before the
+  first anomaly) and the *cross-source timeline*: a shared UTC axis, per-minute error histograms, distinct pin
+  shapes for deployments, config changes, error spikes, new error signatures and metric anomalies, markers for
+  incident start and first anomaly, tooltips, drag-to-zoom, and kind and source filters.
+- **Rank** uses the language model and is shown as ranked hypothesis cards. Confidence is model-reported and
+  not calibrated, so the top card is labelled a *top-ranked hypothesis*, not a confirmed root cause.
+
+Everything is traceable in both directions: hypothesis, then cited record, then timeline event, then back.
+The *Evidence* tab searches and filters the records the analysis cited (with raw JSON and copy), and the
+sidebar shows what the current selection links to. The analysis request is a single call, so progress is an
+honest indeterminate state with elapsed time and a cancel button (Esc); stage timings appear with the results.
+Partial data, source connection failures, ranking failures, timeouts and "no anomalies" each have their own state.
+
+Extras: *Presentation mode* (a separate composition with generic `logs`/`deploys` labels), Markdown export,
+keyboard navigation throughout, and a sign-in that survives reloads.
+
+#### Home, saved investigations and what survives a reload
+
+Home (`/`) shows the form, your saved investigations, demo scenarios and the connected sources. An investigation is
+`/?a=<id>`. Reloading it fetches the saved result; **it never runs the analysis again**. Re-running is always an explicit click and
+creates a new saved analysis.
+
+| State | Where it lives | Survives a reload? |
+|---|---|---|
+| Analysis result (hypotheses, timeline, evidence, queries) | Postgres `rca_analyses`, per user, 30-day retention, newest 50 kept | Yes, and in other browsers |
+| Which analysis, tab, selection, Investigation/Presentation | URL (`?a=&tab=&sel=&view=`) | Yes |
+| Timeline range, filters, expanded cards, open queries | `localStorage`, per analysis (last 30 kept) | Yes |
+| Unfinished incident form (service, window, symptom) | `localStorage` | Yes |
+| An analysis that is still running | Nowhere: the request is one synchronous call | **No.** The server keeps working and saves the result if it finishes; the page notices and offers it. |
+
+No results, log lines, queries or credentials are written to `localStorage` (the sign-in token is the one deliberate exception; see
+Security notes). Saved analyses can be deleted one by one or all at once from the UI, or with `DELETE /rca/analyses`.
+
 ### API
 
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/rca/analyze` | Body: `{service, start, end, symptom, connectors?}` (ISO 8601). Returns `RCAResult`. |
 | GET | `/rca/connectors/health` | Health and latency of every enabled evidence source. |
+| GET | `/rca/analyses` | Your saved analyses, newest first (`?limit=`). |
+| GET | `/rca/analyses/{id}` | A saved analysis exactly as returned, with its original `completed_at`. 404 if missing or not yours, 410 if it can no longer be read. |
+| DELETE | `/rca/analyses/{id}` · `/rca/analyses` | Delete one saved analysis, or all of yours. |
+
+`/rca/analyze` also returns `analysis_id` and `completed_at`. If saving fails the result is still returned, with `analysis_id: null`.
 
 Both require the same Bearer JWT as the rest of the app (`/auth/register`, `/auth/token`).
 
@@ -85,7 +133,8 @@ Without Docker: `pip install -r backend/requirements.txt` (plus `pyhive`, `thrif
 
 ### Configuration (names only; see `.env.example`)
 
-`RCA_CONNECTORS`, `RCA_CONNECTOR_TIMEOUT_SECONDS`, `RCA_BASELINE_MINUTES`,
+`RCA_CONNECTORS`, `RCA_CONNECTOR_TIMEOUT_SECONDS`, `RCA_RANKER_TIMEOUT_SECONDS`, `RCA_PERSIST_ANALYSES`, `RCA_RETENTION_DAYS`,
+`RCA_MAX_SAVED_PER_USER`, `RCA_BASELINE_MINUTES`,
 `RCA_ZSCORE_THRESHOLD`, `RCA_MAX_RECORDS_PER_SOURCE`, `ES_URL`, `ES_INDEX`, `ES_USERNAME`,
 `ES_PASSWORD`, `ES_API_KEY`, `ES_VERIFY_CERTS`, plus the existing `MONGODB_*`, `HIVE_*`
 and `OLLAMA_*` variables.
@@ -98,12 +147,13 @@ Hikari timeout errors and then HTTP 500/503s (Elasticsearch logs).
 
 ```bash
 pip install "elasticsearch==8.13.2" pymongo          # + pyhive to seed Hive
-python scripts/seed_incident.py                       # prints the incident JSON
+python scripts/seed_incident.py --anchor 2026-03-12T14:32:00+00:00 --skip-hive
 ```
 
 `seed_incident.py` reads the same env vars as the backend (`ES_URL`, `MONGODB_URI`,
-`HIVE_*`) with localhost defaults; use `--skip-hive` if you have no Hive cluster. Then open
-the RCA page, paste the printed JSON into the "Load" box, and click **Analyse incident**.
+`HIVE_*`) with localhost defaults; drop `--skip-hive` if you have a Hive cluster. The fixed `--anchor` makes the
+incident window deterministic, so on the RCA page you can click **Load demo incident** and then **Analyse incident**
+(or paste the printed JSON under *Advanced*). Without `--anchor` the window is relative to now, so use the printed JSON.
 The expected top cause is the deploy that reduced the pool size. To also use the Hive
 metrics, add `{"name":"metrics","type":"hive","options":{"database":"rca_demo","table":"service_metrics"}}`
 to `RCA_CONNECTORS` (in `.env`, or in `docker-compose.yml` for the Docker stack).
@@ -164,11 +214,27 @@ A shareable summary with measured counts and the numbers above is in [docs/PROJE
 (regenerate with `python scripts/project_stats.py`). A failure analysis of the first run and the fixes it led to is in
 [docs/failure_analysis.md](docs/failure_analysis.md); a re-evaluation after those fixes is interim and incomplete.
 
-## Known limits
+## Limitations
 
-- The Hive evidence connector (PyHive) is implemented but has not been run against a real
-  Hive cluster. The legacy `app/mcp/hive_connector.py` it sits beside is still stubs.
-- Elasticsearch and MongoDB connectors are unit-tested with mocked clients, not integration-tested here.
+- **Hive:** the Hive evidence connector (PyHive) is implemented but has not been tested against a real Hive
+  cluster. The legacy `app/mcp/hive_connector.py` it sits beside is still stubs.
+- **Connector tests use mocks:** the Elasticsearch, MongoDB and Hive connectors are unit-tested with mocked
+  clients, not integration-tested in CI. The evaluation runs against real Elasticsearch and MongoDB locally.
+- **Synthetic scenarios, strict matching:** every accuracy number comes from synthetic scenarios written alongside
+  the system, scored by strict keyword and citation matching. It measures wording and citation, not reasoning
+  quality, and is not a production benchmark.
+- **The API returns cited records only:** the Evidence tab lists the records the analysis cited, not everything
+  collected. The collected count is shown, but the full set is not exposed.
+- **No remediation, verification or service-topology data:** the analysis does not produce next steps, latency,
+  traces, dependency graphs or impact estimates, so the UI does not show them.
+- **Stage progress is not streamed, and a run cannot be reattached:** `/rca/analyze` answers once, so progress is indeterminate until it finishes and
+  a reload cannot rejoin it. [docs/analysis-progress-design.md](docs/analysis-progress-design.md) describes the backend change that would fix both.
+- **CPU-only local model is slow:** with the bundled Ollama container on CPU, a richer analysis (three sources, many events) takes several minutes. That is why
+  saved investigations matter. `RCA_RANKER_TIMEOUT_SECONDS` defaults to 240 for this reason.
+- **Saved analyses and migrations:** tables are created automatically only in development. In production, add `rca_analyses` through your migration tool; the
+  `evidence_count` column was added after the first version of the table (`ALTER TABLE rca_analyses ADD COLUMN evidence_count integer NOT NULL DEFAULT 0`).
+- **Demo scenarios:** only one scenario has seeded data. Cards are enabled by which sources are configured and healthy; that cannot prove the data was seeded, so
+  an empty result points to the seed command.
 - Hypothesis confidence is self-reported by the model, not calibrated.
 - With a 7B local model, lower-ranked hypotheses are often weak; the top one is the useful output.
 - Row caps (`RCA_MAX_RECORDS_PER_SOURCE`) truncate noisy sources keeping the newest rows (the incident window), and truncation is flagged.
@@ -343,7 +409,10 @@ uvicorn app.main:app --reload
 cd frontend
 npm install
 npm run dev   # starts Vite dev server on http://localhost:5173
-              # proxies /auth, /chat, /output to http://localhost:8000
+              # proxies /auth, /chat, /output and /rca/(analyze|connectors) to http://localhost:8000
+npm test      # Vitest unit and component tests
+npm run lint  # ESLint
+npm run build # type-check and production build
 ```
 
 ### Running Tests
@@ -357,7 +426,11 @@ pytest tests/ -v
 
 ## Security Notes
 
-- JWT tokens are stored in React component memory (not `localStorage`) to prevent XSS theft
+- Saved analyses contain the evidence records an analysis cited (a handful of log lines and change events). They are scoped to their owner, expire after
+  `RCA_RETENTION_DAYS`, and can be deleted by the user; set `RCA_PERSIST_ANALYSES=false` to turn saving off.
+- JWT tokens are kept in memory and mirrored to `localStorage` so a reload or a second tab stays signed in. Trade-off: script on this
+  origin can read a stored token, so the app must stay free of XSS. Tokens are checked against their own expiry on load, cleared on
+  sign-out and on any 401, and synced across tabs
 - Passwords are bcrypt-hashed; plaintext is never stored
 - Every warehouse query is executed under the authenticated user's identity (RBAC/RLS at the warehouse level)
 - Result rows are never written to PostgreSQL — only query text and metadata in the audit log

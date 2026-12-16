@@ -1,88 +1,67 @@
 /**
- * RCA Copilot page: incident form, connector health strip, cross-source
- * timeline and ranked root causes with expandable evidence.
+ * RCA Copilot: the landing page (Home) and the investigation workspace, in one route.
  *
- * All times are treated as UTC end to end (form inputs, API payload, charts).
+ * Where state lives (see rca/persistence.ts):
+ *   URL          /?a=<analysis id>&tab=&sel=&view=   Home is `/`; an investigation is `/?a=…`
+ *   backend      the analysis results (/rca/analyses): opening one fetches the saved result and never re-runs it
+ *   localStorage the unfinished form, per-analysis UI state (filters, zoom, expanded sections) and light preferences
+ * A re-run is always an explicit action and creates a new saved analysis.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { AnalysisSummary, ConnectorHealth, rca } from "../api/client";
+import AppHeader, { downloadMarkdown } from "../rca/AppHeader";
+import { scenarioDraft, type DemoScenario } from "../rca/demoScenarios";
+import { IDENTITY_NAMER, makeDisplayNamer } from "../rca/displayNames";
+import { defaultDraft, describeCompletion, isoToForm } from "../rca/format";
+import IncidentConfig from "../rca/IncidentConfig";
+import { INITIAL_INVESTIGATION, investigationReducer } from "../rca/investigation";
+import Landing from "../rca/Landing";
 import {
-  ActivityBucket,
-  ConnectorHealth,
-  EvidenceRecord,
-  Hypothesis,
-  rca,
-  RCAResult,
-  TimelineEvent,
-} from "../api/client";
+  clearUiState, initialStateFor, loadDraft, loadPrefs, markPendingRun, parseUrlState, purgeLegacyHistory, readPendingRun, saveDraft, saveUiState, savePrefs, writeUrlState,
+  type PendingRun, type ViewMode,
+} from "../rca/persistence";
+import ResultView from "../rca/ResultView";
+import { FailurePanel, InterruptedNotice, ProgressPanel, RestoringSkeleton, StaleBanner } from "../rca/StatePanels";
+import type { IncidentDraft } from "../rca/types";
+import { useAnalysis } from "../rca/useAnalysis";
+import { WorkspaceProvider } from "../rca/WorkspaceContext";
+import "../styles/rca.css";
+import "../styles/rca-landing.css";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
-const EVENT_COLORS: Record<TimelineEvent["kind"], string> = {
-  change: "var(--color-accent-text)",
-  error_spike_onset: "var(--color-danger)",
-  metric_anomaly: "var(--color-warning)",
-  new_error_signature: "var(--color-danger)",
-};
-
-const EVENT_LABELS: Record<TimelineEvent["kind"], string> = {
-  change: "Change",
-  error_spike_onset: "Error spike",
-  metric_anomaly: "Metric anomaly",
-  new_error_signature: "New error",
-};
-
-/** "2026-01-15T12:00" (UTC wall time from the form) -> ISO string with Z. */
-function formToIso(value: string): string {
-  return `${value}:00Z`;
-}
-
-/** ISO string -> "YYYY-MM-DDTHH:mm" for datetime-local inputs, in UTC. */
-function isoToForm(iso: string): string {
-  return new Date(iso).toISOString().slice(0, 16);
-}
-
-function clock(iso: string): string {
-  return new Date(iso).toISOString().slice(11, 19);
-}
-
-function offsetLabel(seconds: number | null): string {
-  if (seconds === null) return "";
-  const sign = seconds < 0 ? "-" : "+";
-  const abs = Math.abs(Math.round(seconds));
-  return `${sign}${Math.floor(abs / 60)}m${String(abs % 60).padStart(2, "0")}s`;
-}
-
-function defaultWindow(): { start: string; end: string } {
-  const end = new Date();
-  end.setUTCSeconds(0, 0);
-  const start = new Date(end.getTime() - 20 * 60_000);
-  return { start: isoToForm(start.toISOString()), end: isoToForm(end.toISOString()) };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Page
-// ─────────────────────────────────────────────────────────────────────────────
+const RECOVERY_POLL_MS = 15_000;
+const RECOVERY_GIVE_UP_MS = 8 * 60_000;
+const DRAFT_SAVE_DELAY_MS = 400;
 
 export default function Rca(): React.JSX.Element {
   const navigate = useNavigate();
-  const initialWindow = useMemo(defaultWindow, []);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const url = useMemo(() => parseUrlState(searchParams.toString()), [searchParams]);
+  const urlRef = useRef(url);
+  urlRef.current = url;
 
-  const [service, setService] = useState("checkout-api");
-  const [start, setStart] = useState(initialWindow.start);
-  const [end, setEnd] = useState(initialWindow.end);
-  const [symptom, setSymptom] = useState("");
-  const [pasted, setPasted] = useState("");
+  /** The Investigation/Presentation choice. `?view=` wins; without it the last chosen mode is used. */
+  const [storedView, setStoredView] = useState<ViewMode>(() => loadPrefs().view);
+  const view: ViewMode = url.view ?? storedView;
+  const setView = useCallback((next: ViewMode): void => {
+    setStoredView(next);
+    savePrefs({ view: next });
+    setSearchParams((prev) => new URLSearchParams(writeUrlState(prev.toString(), { view: next })), { replace: true });
+  }, [setSearchParams]);
+
+  const [draft, setDraft] = useState<IncidentDraft>(() => loadDraft() ?? defaultDraft());
+  const [formOpen, setFormOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [investigation, dispatch] = useReducer(investigationReducer, INITIAL_INVESTIGATION);
+  const analysis = useAnalysis();
+  const { phase, result, origin, failure } = analysis;
+  const running = phase === "running";
 
   const [health, setHealth] = useState<ConnectorHealth[] | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<RCAResult | null>(null);
-
   const loadHealth = useCallback(async (): Promise<void> => {
     setHealthError(null);
     try {
@@ -91,411 +70,301 @@ export default function Rca(): React.JSX.Element {
       setHealth(data);
     } catch {
       setHealth(null);
-      setHealthError("Couldn't load connector health.");
+      setHealthError("Couldn't load source status");
     }
   }, []);
 
-  useEffect(() => {
-    void loadHealth();
-  }, [loadHealth]);
-
-  /** Fill the form from the JSON printed by scripts/seed_incident.py. */
-  function applyPastedIncident(): void {
+  /** null until the first load finishes, so the page can show a skeleton instead of a false "no investigations". */
+  const [history, setHistory] = useState<AnalysisSummary[] | null>(null);
+  const refreshHistory = useCallback(async (): Promise<void> => {
     try {
-      const parsed = JSON.parse(pasted) as { service: string; start: string; end: string; symptom?: string };
-      setService(parsed.service);
-      setStart(isoToForm(parsed.start));
-      setEnd(isoToForm(parsed.end));
-      setSymptom(parsed.symptom ?? "");
-      setPasted("");
-      setError(null);
+      setHistory(await rca.listAnalyses());
     } catch {
-      setError("That isn't valid incident JSON.");
+      setHistory([]);
     }
-  }
+  }, []);
 
-  async function handleAnalyze(e: React.FormEvent): Promise<void> {
-    e.preventDefault();
-    setRunning(true);
-    setError(null);
-    setResult(null);
+  /** Add or remove the analysis id in the URL. Pushing makes Back return to where the user was. */
+  const showAnalysis = useCallback((id: string | null, replace = false): void => {
+    setSearchParams((prev) => new URLSearchParams(writeUrlState(prev.toString(), { analysisId: id, tab: null, selection: null })), { replace });
+  }, [setSearchParams]);
+
+  useEffect(() => {
+    purgeLegacyHistory();
+    void loadHealth();
+    void refreshHistory();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The URL names an analysis the page is not showing: fetch the saved result. This never starts an analysis.
+  useEffect(() => {
+    const id = url.analysisId;
+    if (!id || running || analysis.result?.analysis_id === id) return;
+    void analysis.open(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url.analysisId]);
+
+  // A saved analysis that is gone or unreadable must not be retried on every reload.
+  useEffect(() => {
+    if ((failure?.kind === "missing" || failure?.kind === "incompatible") && urlRef.current.analysisId) showAnalysis(null, true);
+  }, [failure, showAnalysis]);
+
+  // When a different result becomes current, rebuild the investigation state from defaults, saved UI state and the URL.
+  const resultKey = result ? `${result.analysis_id ?? "unsaved"}|${result.completed_at ?? ""}` : null;
+  const restoredKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!result || !resultKey) return;
+    dispatch({ type: "restore", state: initialStateFor(result, urlRef.current) });
+    const { incident } = result;
+    setDraft({ service: incident.service, start: isoToForm(incident.start), end: isoToForm(incident.end), symptom: incident.symptom });
+    setFormOpen(false);
+    restoredKey.current = resultKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultKey]);
+
+  // Keep the URL's tab and selection in step with the investigation (replace, so Back is not flooded).
+  useEffect(() => {
+    if (!result?.analysis_id || restoredKey.current !== resultKey || !urlRef.current.analysisId) return;
+    setSearchParams((prev) => {
+      const next = writeUrlState(prev.toString(), { tab: investigation.tab, selection: investigation.selection });
+      return next === prev.toString() ? prev : new URLSearchParams(next);
+    }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [investigation.tab, investigation.selection, resultKey]);
+
+  // Persist this analysis's UI state (filters, zoom, expanded sections) shortly after it changes.
+  useEffect(() => {
+    const id = result?.analysis_id;
+    if (!id || restoredKey.current !== resultKey) return;
+    const timer = window.setTimeout(() => saveUiState(id, investigation), 300);
+    return () => window.clearTimeout(timer);
+  }, [investigation, result?.analysis_id, resultKey]);
+
+  // Keep an unfinished form across reloads: only what the user typed, never results or logs.
+  useEffect(() => {
+    const timer = window.setTimeout(() => saveDraft(draft), DRAFT_SAVE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+
+  // An analysis that was running when the page reloaded cannot be reattached to, but the server keeps working
+  // and saves the result. Watch the saved list for it.
+  const [interrupted, setInterrupted] = useState<PendingRun | null>(() => (url.analysisId ? null : readPendingRun()));
+  const [recoveredId, setRecoveredId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!interrupted) return;
+    let cancelled = false;
+    const check = async (): Promise<void> => {
+      try {
+        const list = await rca.listAnalyses(10);
+        const match = list.find(
+          (a) => a.service === interrupted.service && Date.parse(a.start) === Date.parse(interrupted.start) && Date.parse(a.end) === Date.parse(interrupted.end) && Date.parse(a.completed_at) >= Date.parse(interrupted.startedAt) - 5000,
+        );
+        if (!cancelled && match) {
+          setHistory(list);
+          setRecoveredId(match.id);
+        }
+      } catch {
+        /* keep waiting */
+      }
+    };
+    void check();
+    const timer = window.setInterval(() => {
+      if (Date.now() - Date.parse(interrupted.startedAt) > RECOVERY_GIVE_UP_MS) window.clearInterval(timer);
+      else void check();
+    }, RECOVERY_POLL_MS);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [interrupted]);
+  const dismissInterrupted = (): void => {
+    markPendingRun(null);
+    setInterrupted(null);
+    setRecoveredId(null);
+  };
+
+  // Home shows the landing page even if an unsaved result is still in memory; running again leaves it.
+  const [leftUnsaved, setLeftUnsaved] = useState(false);
+
+  const run = useCallback(async (): Promise<void> => {
+    setInterrupted(null);
+    setLeftUnsaved(false);
+    const next = await analysis.run(draft);
+    if (!next) return;
+    if (next.analysis_id) {
+      showAnalysis(next.analysis_id);
+      void refreshHistory();
+    } else {
+      showAnalysis(null, true);
+    }
+  }, [analysis, draft, refreshHistory, showAnalysis]);
+
+  const goHome = useCallback((): void => {
+    setLeftUnsaved(true);
+    analysis.dismissFailure();
+    setFormOpen(false);
+    showAnalysis(null);
+  }, [analysis, showAnalysis]);
+
+  const openSaved = useCallback((id: string): void => {
+    if (!running) showAnalysis(id);
+  }, [running, showAnalysis]);
+
+  const forget = useCallback(async (id: string | null): Promise<void> => {
     try {
-      setResult(
-        await rca.analyze({ service: service.trim(), start: formToIso(start), end: formToIso(end), symptom })
-      );
-    } catch (err) {
-      const detail = (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
-      setError(typeof detail === "string" ? detail : "Analysis failed. Check the backend logs.");
-    } finally {
-      setRunning(false);
+      if (id) await rca.deleteAnalysis(id);
+      else await rca.clearAnalyses();
+    } catch {
+      /* the list is refreshed below, so a failed delete simply stays visible */
     }
-  }
+    clearUiState(id);
+    if (!id || id === result?.analysis_id) {
+      analysis.clear();
+      showAnalysis(null, true);
+    }
+    void refreshHistory();
+  }, [analysis, refreshHistory, result?.analysis_id, showAnalysis]);
 
-  return (
-    <div style={s.root}>
-      <div style={s.topBar}>
-        <button style={s.backBtn} onClick={() => navigate("/data-chat")}>
-          ← Data chat
-        </button>
-        <h1 style={s.title}>RCA Copilot</h1>
-        <HealthStrip health={health} error={healthError} onRefresh={loadHealth} />
-      </div>
+  const focusForm = (): void => {
+    document.getElementById("new-investigation")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    window.setTimeout(() => document.getElementById("rca-service")?.focus(), 250);
+  };
 
-      <div style={s.content}>
-        <form style={s.card} onSubmit={handleAnalyze}>
-          <div style={s.formGrid}>
-            <label style={s.field}>
-              <span style={s.label}>Service</span>
-              <input style={s.input} value={service} onChange={(e) => setService(e.target.value)} required />
-            </label>
-            <label style={s.field}>
-              <span style={s.label}>Start (UTC)</span>
-              <input style={s.input} type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
-            </label>
-            <label style={s.field}>
-              <span style={s.label}>End (UTC)</span>
-              <input style={s.input} type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
-            </label>
-          </div>
-          <label style={s.field}>
-            <span style={s.label}>Symptom</span>
-            <textarea
-              style={{ ...s.input, minHeight: 56, resize: "vertical" }}
-              value={symptom}
-              onChange={(e) => setSymptom(e.target.value)}
-              placeholder="e.g. checkout-api is returning HTTP 500/503 errors to customers"
-            />
-          </label>
-          <div style={s.formActions}>
-            <input
-              style={{ ...s.input, flex: 1, minWidth: 180 }}
-              value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
-              placeholder="Or paste the incident JSON printed by scripts/seed_incident.py"
-            />
-            <button type="button" style={s.secondaryBtn} onClick={applyPastedIncident} disabled={!pasted.trim()}>
-              Load
-            </button>
-            <button type="submit" style={{ ...s.primaryBtn, opacity: running ? 0.6 : 1 }} disabled={running}>
-              {running ? "Analysing…" : "Analyse incident"}
-            </button>
-          </div>
-          {running && (
-            <p style={s.hint}>Querying sources in parallel, then ranking with the local model. This can take a minute on CPU.</p>
-          )}
-          {error && <p style={s.errorText}>{error}</p>}
-        </form>
+  const exportSaved = useCallback(async (id: string): Promise<void> => {
+    try {
+      downloadMarkdown(await rca.getAnalysis(id), IDENTITY_NAMER);
+    } catch {
+      /* a missing or unreadable analysis cannot be exported; the list refresh shows what remains */
+      void refreshHistory();
+    }
+  }, [refreshHistory]);
 
-        {result && <Results result={result} />}
-      </div>
-    </div>
-  );
-}
+  const loadScenario = (scenario: DemoScenario): void => {
+    setDraft(scenarioDraft(scenario));
+    focusForm();
+  };
+  const prefill = (entry: AnalysisSummary): void => {
+    setDraft({ service: entry.service, start: isoToForm(entry.start), end: isoToForm(entry.end), symptom: entry.symptom });
+    focusForm();
+  };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Connector health strip
-// ─────────────────────────────────────────────────────────────────────────────
+  // Searching shows the matching saved investigations, which live on Home.
+  const onQuery = (next: string): void => {
+    setQuery(next);
+    if (next.trim() && (url.analysisId || result)) goHome();
+  };
+  const goSources = (): void => {
+    goHome();
+    window.setTimeout(() => document.getElementById("sources-heading")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+  };
 
-function HealthStrip(props: {
-  health: ConnectorHealth[] | null;
-  error: string | null;
-  onRefresh: () => void;
-}): React.JSX.Element {
-  return (
-    <div style={s.healthStrip}>
-      {props.error && <span style={s.errorText}>{props.error}</span>}
-      {props.health?.length === 0 && <span style={s.hint}>No connectors enabled (RCA_CONNECTORS)</span>}
-      {props.health?.map((h) => (
-        <span key={h.name} style={s.pill} title={h.detail || `${h.source_type}`}>
-          <span style={{ ...s.dot, background: h.healthy ? "var(--color-success)" : "var(--color-danger)" }} />
-          {h.name}
-          <span style={s.pillMeta}>
-            {h.source_type}
-            {h.healthy && h.latency_ms !== null ? ` · ${h.latency_ms}ms` : ""}
-          </span>
-        </span>
-      ))}
-      <button style={s.iconBtn} onClick={props.onRefresh} title="Refresh health">
-        ↻
-      </button>
-    </div>
-  );
-}
+  const onHome = !url.analysisId && !running && !(result && !result.analysis_id && !leftUnsaved);
+  const page = onHome ? "home" : "investigation";
+  const present = view === "present" && page === "investigation";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Results
-// ─────────────────────────────────────────────────────────────────────────────
+  // Escape cancels a running analysis, otherwise leaves Presentation mode.
+  const cancelRef = useRef(analysis.cancel);
+  cancelRef.current = analysis.cancel;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      if (running) cancelRef.current();
+      else if (present) setView("investigation");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [running, present, setView]);
 
-function Results({ result }: { result: RCAResult }): React.JSX.Element {
-  const failures = Object.entries(result.source_failures);
-  return (
+  const namer = useMemo(() => makeDisplayNamer(result?.evidence ?? [], present), [result, present]);
+  const serviceSuggestions = useMemo(() => [...new Set([draft.service, ...(history ?? []).map((h) => h.service)].filter(Boolean))], [draft.service, history]);
+  const restoring = phase === "restoring" || (Boolean(url.analysisId) && !result && !failure);
+  const completedLabel = result?.completed_at ? describeCompletion(result.completed_at).label : null;
+
+  const notices = (
     <>
-      {(result.warnings.length > 0 || failures.length > 0) && (
-        <div style={s.warnBox}>
-          {failures.map(([name, why]) => (
-            <div key={name}>
-              <strong>{name}</strong> failed: {why}
-            </div>
-          ))}
-          {result.warnings.map((w, i) => (
-            <div key={i}>{w}</div>
-          ))}
-        </div>
+      {interrupted && !result && (
+        <InterruptedNotice
+          onOpen={recoveredId ? () => { const id = recoveredId; dismissInterrupted(); openSaved(id); } : null}
+          onRerun={() => { setDraft((d) => ({ ...d, service: interrupted.service, start: isoToForm(interrupted.start), end: isoToForm(interrupted.end) })); dismissInterrupted(); focusForm(); }}
+          onDismiss={dismissInterrupted}
+        />
       )}
+      {failure && !running && <FailurePanel failure={failure} onRetry={() => void run()} onNew={() => analysis.dismissFailure()} />}
+    </>
+  );
 
-      {result.correlation && (
-        <section style={s.card}>
-          <h2 style={s.h2}>Cross-source timeline</h2>
-          <Timeline result={result} />
-        </section>
-      )}
+  return (
+    <div className="rca-root" data-page={page}>
+      <AppHeader
+        page={page}
+        onHome={goHome}
+        onDataChat={() => navigate("/data-chat")}
+        onSources={goSources}
+        query={query}
+        onQuery={onQuery}
+        health={health}
+        healthError={healthError}
+        onRefreshHealth={() => void loadHealth()}
+        history={history ?? []}
+        currentId={page === "investigation" ? result?.analysis_id ?? null : null}
+        onOpen={openSaved}
+        onDelete={(id) => void forget(id)}
+        onClearAll={() => void forget(null)}
+        result={page === "investigation" ? result : null}
+        view={view}
+        onViewChange={setView}
+        namer={namer}
+      />
 
-      <section style={s.card}>
-        <h2 style={s.h2}>Ranked root causes</h2>
-        {result.hypotheses.length === 0 ? (
-          <p style={s.hint}>No evidence-backed hypotheses were produced for this incident.</p>
+      <main className="rw-scroll">
+        {page === "home" ? (
+          <Landing
+            draft={draft}
+            onDraftChange={setDraft}
+            onSubmit={() => void run()}
+            running={running}
+            serviceSuggestions={serviceSuggestions}
+            health={health}
+            healthError={healthError}
+            onRefreshHealth={() => void loadHealth()}
+            history={history}
+            query={query}
+            onClearQuery={() => setQuery("")}
+            onOpen={openSaved}
+            onRerun={prefill}
+            onExport={(id) => void exportSaved(id)}
+            onDelete={(id) => void forget(id)}
+            onLoadScenario={loadScenario}
+            notices={notices}
+          />
         ) : (
-          result.hypotheses.map((h) => <HypothesisCard key={h.rank} hypothesis={h} records={result.cited_records} />)
+          <div className="rw-column">
+            {notices}
+
+            {formOpen && !running && !restoring && (
+              <IncidentConfig draft={draft} onChange={setDraft} onSubmit={() => { setFormOpen(false); void run(); }} running={running} serviceSuggestions={serviceSuggestions} hideImport={present} />
+            )}
+
+            {restoring && !result && <RestoringSkeleton />}
+            {running && <ProgressPanel elapsedSeconds={analysis.elapsedSeconds} onCancel={analysis.cancel} sources={health?.map((h) => h.name)} hasPrevious={Boolean(result)} />}
+
+            {result && origin && (
+              <>
+                {running && <StaleBanner completedLabel={completedLabel} />}
+                <div className={running ? "rw-stale rw-stack" : "rw-stack"} aria-busy={running} style={{ gap: "var(--s4)" }}>
+                  <WorkspaceProvider result={result} namer={namer} state={investigation} dispatch={dispatch} health={health}>
+                    <ResultView
+                      present={present}
+                      origin={origin}
+                      running={running}
+                      onRetry={() => void run()}
+                      onEdit={present ? undefined : () => setFormOpen(true)}
+                      onRerun={present ? undefined : () => void run()}
+                    />
+                  </WorkspaceProvider>
+                </div>
+              </>
+            )}
+          </div>
         )}
-        <p style={s.hint}>
-          Confidence is reported by the language model and is not a calibrated probability. Timings:{" "}
-          {Object.entries(result.timings_ms)
-            .map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}s`)
-            .join(" · ")}
-        </p>
-      </section>
-
-      <section style={s.card}>
-        <h2 style={s.h2}>Sources queried</h2>
-        {result.evidence.map((e) => (
-          <details key={e.source} style={s.details}>
-            <summary style={s.summary}>
-              <strong>{e.source}</strong> ({e.source_type}) · {e.record_count} records · {e.elapsed_ms}ms · query by{" "}
-              {e.planned_by}
-              {e.truncated ? " · truncated" : ""}
-            </summary>
-            {e.plan_note && <p style={s.hint}>{e.plan_note}</p>}
-            <pre style={s.pre}>{e.query_used}</pre>
-          </details>
-        ))}
-      </section>
-    </>
-  );
-}
-
-function HypothesisCard(props: { hypothesis: Hypothesis; records: Record<string, EvidenceRecord> }): React.JSX.Element {
-  const { hypothesis: h, records } = props;
-  const [open, setOpen] = useState(h.rank === 1);
-  return (
-    <div style={s.hypothesis}>
-      <button style={s.hypHeader} onClick={() => setOpen((v) => !v)}>
-        <span style={s.rank}>#{h.rank}</span>
-        <span style={{ flex: 1, textAlign: "left" }}>{h.title}</span>
-        <span style={s.confTrack} title={`model-reported confidence ${(h.confidence * 100).toFixed(0)}%`}>
-          <span style={{ ...s.confFill, width: `${h.confidence * 100}%` }} />
-        </span>
-        <span style={s.confText}>{(h.confidence * 100).toFixed(0)}%</span>
-        <span>{open ? "▾" : "▸"}</span>
-      </button>
-      {open && (
-        <div style={s.hypBody}>
-          <p style={s.desc}>{h.description}</p>
-          <div style={s.label}>Supporting evidence ({h.supporting_evidence_ids.length})</div>
-          {h.supporting_evidence_ids.map((id) => {
-            const r = records[id];
-            return (
-              <div key={id} style={s.evidenceRow}>
-                <code style={s.evId}>{id}</code>
-                {r ? (
-                  <>
-                    <span style={s.evTime}>{clock(r.timestamp)}</span>
-                    <span style={{ ...s.evLevel, color: r.level === "error" ? "var(--color-danger)" : "var(--color-text-muted)" }}>
-                      {r.level ?? "—"}
-                    </span>
-                    <span style={s.evMsg}>{r.message}</span>
-                  </>
-                ) : (
-                  <span style={s.hint}>record not returned</span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      </main>
     </div>
   );
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Timeline: one lane per source, activity bars + event markers
-// ─────────────────────────────────────────────────────────────────────────────
-
-const LANE_H = 46;
-const LABEL_W = 110;
-const CHART_W = 860;
-
-function Timeline({ result }: { result: RCAResult }): React.JSX.Element {
-  const report = result.correlation!;
-  const t0 = new Date(report.baseline_window.start).getTime();
-  const t1 = new Date(report.incident_window.end).getTime();
-  const incidentStart = new Date(report.incident_window.start).getTime();
-  const x = (iso: string | number): number =>
-    LABEL_W + ((new Date(iso).getTime() - t0) / (t1 - t0)) * (CHART_W - LABEL_W);
-
-  const lanes = result.evidence.map((e) => e.source);
-  const height = lanes.length * LANE_H + 24;
-  const barW = Math.max(((CHART_W - LABEL_W) * 60_000) / (t1 - t0), 1.5);
-
-  return (
-    <>
-      <div style={{ overflowX: "auto" }}>
-        <svg width={CHART_W} height={height} role="img" aria-label="Cross-source timeline">
-          {lanes.map((lane, i) => {
-            const y = i * LANE_H;
-            const buckets: ActivityBucket[] = report.activity[lane] ?? [];
-            const maxTotal = Math.max(...buckets.map((b) => b.total), 1);
-            return (
-              <g key={lane}>
-                <rect x={LABEL_W} y={y + 4} width={CHART_W - LABEL_W} height={LANE_H - 8} fill="var(--color-bg-inset)" rx={4} />
-                <text x={4} y={y + LANE_H / 2 + 4} fontSize={12} fill="var(--color-text-tertiary)">
-                  {lane}
-                </text>
-                {buckets.map((b) => {
-                  const h = (b.total / maxTotal) * (LANE_H - 16);
-                  const eh = (b.errors / maxTotal) * (LANE_H - 16);
-                  return (
-                    <g key={b.timestamp}>
-                      <rect x={x(b.timestamp)} y={y + LANE_H - 8 - h} width={barW} height={h} fill="var(--color-border-strong)" />
-                      <rect x={x(b.timestamp)} y={y + LANE_H - 8 - eh} width={barW} height={eh} fill="var(--color-danger)" />
-                    </g>
-                  );
-                })}
-                {report.timeline
-                  .filter((ev) => ev.source === lane)
-                  .map((ev, j) => (
-                    <g key={j}>
-                      <title>{`${clock(ev.timestamp)} ${EVENT_LABELS[ev.kind]}: ${ev.description}`}</title>
-                      <line x1={x(ev.timestamp)} x2={x(ev.timestamp)} y1={y + 4} y2={y + LANE_H - 4} stroke={EVENT_COLORS[ev.kind]} strokeWidth={1.5} />
-                      <circle cx={x(ev.timestamp)} cy={y + 10} r={4.5} fill={EVENT_COLORS[ev.kind]} />
-                    </g>
-                  ))}
-              </g>
-            );
-          })}
-          <line x1={x(incidentStart)} x2={x(incidentStart)} y1={0} y2={height - 20} stroke="var(--color-text-muted)" strokeDasharray="4 3" />
-          <text x={x(incidentStart) + 4} y={height - 6} fontSize={11} fill="var(--color-text-muted)">
-            incident start {clock(report.incident_window.start)}
-          </text>
-        </svg>
-      </div>
-
-      <div style={{ marginTop: "var(--space-3)" }}>
-        {report.timeline.map((ev, i) => (
-          <div key={i} style={s.eventRow}>
-            <span style={{ ...s.dot, background: EVENT_COLORS[ev.kind] }} />
-            <span style={s.evTime}>{clock(ev.timestamp)}</span>
-            <span style={s.offset}>{offsetLabel(ev.offset_seconds)}</span>
-            <span style={s.evSource}>{ev.source}</span>
-            <span style={s.evMsg}>
-              <strong>{EVENT_LABELS[ev.kind]}:</strong> {ev.description}
-            </span>
-          </div>
-        ))}
-        <p style={s.hint}>Offsets are relative to the first detected anomaly. Red bars are error counts per minute.</p>
-      </div>
-    </>
-  );
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Styles (design tokens from styles/tokens.css)
-// ─────────────────────────────────────────────────────────────────────────────
-
-const s: Record<string, React.CSSProperties> = {
-  root: { display: "flex", flexDirection: "column", height: "100vh", background: "var(--color-bg-app)", overflow: "hidden" },
-  topBar: {
-    display: "flex", alignItems: "center", gap: "var(--space-3)", flexWrap: "wrap",
-    minHeight: "var(--topbar-height)", boxSizing: "border-box", padding: "0 var(--space-4)",
-    borderBottom: "var(--border-width) solid var(--color-border-topbar)",
-    background: "var(--color-bg-topbar)", flexShrink: 0,
-  },
-  title: { fontSize: 18, fontWeight: 600, color: "var(--color-text-secondary)", margin: 0 },
-  backBtn: {
-    background: "transparent", border: "var(--border-width) solid var(--color-border)",
-    borderRadius: "var(--radius-sm)", color: "var(--color-text-tertiary)",
-    padding: "5px 12px", cursor: "pointer", fontFamily: "inherit", fontSize: 13,
-  },
-  content: { flex: 1, overflowY: "auto", padding: "var(--space-5)", display: "flex", flexDirection: "column", gap: "var(--space-4)" },
-
-  healthStrip: { marginLeft: "auto", display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" },
-  pill: {
-    display: "inline-flex", alignItems: "center", gap: 7, padding: "3px 10px",
-    background: "var(--color-bg-surface)", border: "var(--border-width) solid var(--color-border)",
-    borderRadius: "var(--radius-pill)", fontSize: 12, color: "var(--color-text-secondary)",
-  },
-  pillMeta: { color: "var(--color-text-muted)" },
-  dot: { width: 8, height: 8, borderRadius: "50%", flexShrink: 0, display: "inline-block" },
-  iconBtn: { background: "transparent", border: "none", color: "var(--color-text-muted)", cursor: "pointer", fontSize: 16 },
-
-  card: {
-    background: "var(--color-bg-surface)", border: "var(--border-width) solid var(--color-border)",
-    borderRadius: "var(--radius-md)", padding: "var(--space-4)",
-    display: "flex", flexDirection: "column", gap: "var(--space-3)",
-  },
-  h2: { margin: 0, fontSize: 15, fontWeight: 600, color: "var(--color-text-secondary)" },
-  formGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "var(--space-3)" },
-  field: { display: "flex", flexDirection: "column", gap: 5 },
-  label: { fontSize: 12, color: "var(--color-text-muted)" },
-  input: {
-    background: "var(--color-bg-inset)", border: "var(--border-width) solid var(--color-border)",
-    borderRadius: "var(--radius-sm)", color: "var(--color-text-primary)",
-    padding: "8px 10px", fontSize: 14, fontFamily: "inherit", boxSizing: "border-box",
-  },
-  formActions: { display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" },
-  primaryBtn: {
-    background: "var(--color-accent-gradient)", color: "var(--color-on-accent)", border: "none",
-    borderRadius: "var(--radius-sm)", padding: "9px 18px", fontSize: 14, fontWeight: 500,
-    cursor: "pointer", fontFamily: "inherit",
-  },
-  secondaryBtn: {
-    background: "transparent", color: "var(--color-text-tertiary)",
-    border: "var(--border-width) solid var(--color-border)", borderRadius: "var(--radius-sm)",
-    padding: "8px 14px", fontSize: 13, cursor: "pointer", fontFamily: "inherit",
-  },
-  hint: { margin: 0, fontSize: 12, color: "var(--color-text-faint)" },
-  errorText: { margin: 0, fontSize: 13, color: "var(--color-danger)" },
-  warnBox: {
-    background: "var(--color-warning-bg)", border: "var(--border-width) solid var(--color-warning-border)",
-    borderRadius: "var(--radius-sm)", padding: "var(--space-3)", fontSize: 13,
-    color: "var(--color-warning)", display: "flex", flexDirection: "column", gap: 4,
-  },
-
-  hypothesis: { border: "var(--border-width) solid var(--color-border)", borderRadius: "var(--radius-sm)", overflow: "hidden" },
-  hypHeader: {
-    width: "100%", display: "flex", alignItems: "center", gap: "var(--space-2)",
-    padding: "10px 14px", background: "var(--color-bg-surface-2)", border: "none",
-    color: "var(--color-text-primary)", fontSize: 14, fontFamily: "inherit", cursor: "pointer",
-  },
-  rank: { color: "var(--color-accent-text)", fontWeight: 600 },
-  confTrack: { width: 90, height: 6, borderRadius: 3, background: "var(--color-bg-inset)", overflow: "hidden" },
-  confFill: { display: "block", height: "100%", background: "var(--color-accent)" },
-  confText: { width: 38, textAlign: "right", fontSize: 12, color: "var(--color-text-tertiary)" },
-  hypBody: { padding: "var(--space-3) var(--space-4)", display: "flex", flexDirection: "column", gap: 8 },
-  desc: { margin: 0, fontSize: 14, color: "var(--color-text-secondary)", lineHeight: 1.5 },
-  evidenceRow: { display: "flex", gap: 10, alignItems: "baseline", fontSize: 12, flexWrap: "wrap" },
-  evId: { color: "var(--color-mono-text)", fontSize: 11 },
-  evTime: { color: "var(--color-text-muted)", fontVariantNumeric: "tabular-nums" },
-  evLevel: { width: 44, textTransform: "uppercase", fontSize: 10 },
-  evMsg: { color: "var(--color-text-secondary)", flex: 1, minWidth: 200, wordBreak: "break-word" },
-
-  eventRow: { display: "flex", gap: 10, alignItems: "baseline", fontSize: 12, padding: "3px 0", flexWrap: "wrap" },
-  offset: { width: 62, color: "var(--color-text-muted)", fontVariantNumeric: "tabular-nums" },
-  evSource: { width: 90, color: "var(--color-text-tertiary)" },
-
-  details: { fontSize: 13, color: "var(--color-text-secondary)" },
-  summary: { cursor: "pointer", padding: "4px 0" },
-  pre: {
-    background: "var(--color-bg-inset)", padding: "var(--space-3)", borderRadius: "var(--radius-sm)",
-    fontSize: 11, color: "var(--color-mono-text)", overflowX: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all",
-  },
-};

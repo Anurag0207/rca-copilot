@@ -61,6 +61,8 @@ export default function ChatPanel({
     setShowNewMsg(false);
     atBottomRef.current = true;
     loadHistory();
+    // Intentionally keyed on sessionId only: loadHistory is re-created each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
   async function loadHistory(): Promise<void> {

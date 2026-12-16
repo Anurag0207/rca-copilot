@@ -5,10 +5,17 @@ Tables:
   - users          — authenticated user accounts
   - session_records — lightweight session metadata (no result data)
   - audit_logs      — query audit trail (prompt + generated SQL; no result rows)
+  - rca_analyses    — saved RCA Copilot analyses (see below)
 
-IMPORTANT: Result row data is NEVER written to PostgreSQL. Only session metadata
-and audit records are stored here. Live session state (including result references)
-lives in Redis.
+IMPORTANT: Result row data from the natural-language chat is NEVER written to PostgreSQL.
+Only session metadata and audit records are stored here. Live session state (including
+result references) lives in Redis.
+
+The one deliberate exception is ``rca_analyses``: a saved RCA analysis snapshot holds the
+evidence records the analysis cited (a handful of log lines and change events, never the
+full collected set), so a result survives reloads and can be shared across the user's
+browsers. Rows are scoped to their owner, expire after RCA_RETENTION_DAYS, are capped per
+user, and can be deleted by the user. Set RCA_PERSIST_ANALYSES=false to disable saving.
 """
 
 from __future__ import annotations
@@ -27,7 +34,7 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -165,6 +172,30 @@ class AuditLog(Base):
 
     def __repr__(self) -> str:
         return f"<AuditLog id={self.id} status={self.status!r}>"
+
+
+class RcaAnalysis(Base):
+    """A saved RCA Copilot analysis: request fields as columns, the full result as JSONB."""
+
+    __tablename__ = "rca_analyses"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    service: Mapped[str] = mapped_column(String(255), nullable=False)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    symptom: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Records collected across all sources, stored so the list view does not have to open every result.
+    evidence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    #: Version of the stored RCAResult shape; a mismatch is reported instead of rendered wrongly.
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<RcaAnalysis id={self.id} service={self.service!r}>"
 
 
 async def create_db_tables(engine: "AsyncEngine") -> None:
