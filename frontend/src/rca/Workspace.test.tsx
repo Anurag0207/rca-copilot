@@ -359,6 +359,20 @@ describe("Presentation mode", () => {
     expect(screen.getByText(/other hypotheses \(lower confidence\)/i)).toBeTruthy();
   });
 
+  it("shows three supporting records and expands to every cited one", async () => {
+    const result = makeResult();
+    const base = result.cited_records["app-logs#500"];
+    const extra = [1, 2, 3, 4].map((n) => ({ ...base, id: `app-logs#90${n}`, timestamp: new Date(Date.parse(base.timestamp) + n * 1000).toISOString(), message: `extra error ${n}` }));
+    for (const record of extra) result.cited_records[record.id] = record;
+    result.hypotheses[0].supporting_evidence_ids.push(...extra.map((record) => record.id));
+    const { container } = render(<Harness result={result} present />);
+    expect(container.querySelectorAll(".rp-evidence-row")).toHaveLength(3);
+    await userEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(container.querySelectorAll(".rp-evidence-row")).toHaveLength(7);
+    await userEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(container.querySelectorAll(".rp-evidence-row")).toHaveLength(3);
+  });
+
   it("derives its summary from the data and invents no verification steps", () => {
     const { container } = render(<Harness result={makeResult()} present />);
     expect(container.querySelector(".rp-lede")?.textContent).toMatch(/first anomaly was detected at 10:04 UTC.*2 anomalies in total across 2 sources/);

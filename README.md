@@ -256,7 +256,7 @@ All AI inference runs locally — no cloud API keys required.
 ```bash
 # 1. Clone and configure
 cp .env.example .env
-# Edit .env — set SECRET_KEY, POSTGRES_PASSWORD, HIVE_* vars
+# Edit .env: set SECRET_KEY and POSTGRES_PASSWORD (HIVE_* is only needed if you add a Hive source)
 
 # 2. Start all services
 docker compose up --build
