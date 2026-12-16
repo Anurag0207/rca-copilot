@@ -91,7 +91,7 @@ export default function Landing(props: LandingProps): React.JSX.Element {
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 1.5 9.4 6 14 7.5 9.4 9 8 13.5 6.6 9 2 7.5 6.6 6 8 1.5Z" /></svg>
             AI-powered incident debugging
           </span>
-          <h2 className="rl-h1">Trace incidents to likely causes,<br /><span>with the evidence</span></h2>
+          <h2 className="rl-h1">Trace incidents to likely causes, <span>with the evidence</span></h2>
           <p className="rl-lede">RCA Copilot correlates logs, deploys, configs and metrics using LLMs to explain incidents, rank likely causes, and show the supporting evidence. Suspected causes are never verified automatically.</p>
           <ul className="rl-caps">
             {CAPABILITIES.map((capability, index) => (

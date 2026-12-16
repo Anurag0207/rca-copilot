@@ -293,7 +293,7 @@ textarea.rw-input { height: auto; padding: var(--s2); resize: vertical; min-heig
 /* ── Evidence table ─────────────────────────────────────────────────────── */
 .rw-ev-toolbar { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
 .rw-etable { display: flex; flex-direction: column; border: 1px solid var(--border-soft); border-radius: var(--r-md); overflow: hidden; }
-.rw-erow { display: grid; grid-template-columns: 72px 104px 64px minmax(0, 1fr) 88px; gap: var(--s3); align-items: start; padding: 6px var(--s3); border-top: 1px solid var(--border-soft); content-visibility: auto; contain-intrinsic-size: 36px; }
+.rw-erow { display: grid; grid-template-columns: 72px 104px 116px minmax(0, 1fr) 88px; gap: var(--s3); align-items: start; padding: 6px var(--s3); border-top: 1px solid var(--border-soft); content-visibility: auto; contain-intrinsic-size: 36px; }
 .rw-erow[data-head] { border-top: none; background: var(--panel-inset); color: var(--text-2); font-size: var(--fs-micro); font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; align-items: center; padding-top: var(--s2); padding-bottom: var(--s2); content-visibility: visible; }
 .rw-erow:not([data-head]) { cursor: pointer; }
 .rw-erow:not([data-head]):hover { background: var(--panel-raised); }
