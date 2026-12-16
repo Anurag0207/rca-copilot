@@ -15,6 +15,13 @@ The original natural-language-to-chart product is documented further down and st
 
 *Presentation mode over one saved analysis of the synthetic demo incident from `scripts/seed_incident.py` (not production data). The 80% is the language model's own reported confidence for that one hypothesis; it is not the accuracy figure in [Evaluation](#evaluation). Hypotheses are suspected causes and are never verified automatically.*
 
+**Gallery.** One synthetic demo incident, shown across the product (click for full size). The same set works as a carousel.
+
+<table>
+<tr><td align="center" width="25%"><a href="docs/linkedin/01-cover.png"><img src="docs/linkedin/01-cover.png" alt="Cover" width="100%"></a><br><sub>Cover</sub></td><td align="center" width="25%"><a href="docs/linkedin/02-timeline.png"><img src="docs/linkedin/02-timeline.png" alt="Timeline" width="100%"></a><br><sub>Timeline</sub></td><td align="center" width="25%"><a href="docs/linkedin/03-explanation.png"><img src="docs/linkedin/03-explanation.png" alt="Explanation" width="100%"></a><br><sub>Explanation</sub></td><td align="center" width="25%"><a href="docs/linkedin/04-hypotheses.png"><img src="docs/linkedin/04-hypotheses.png" alt="Hypotheses" width="100%"></a><br><sub>Hypotheses</sub></td></tr>
+<tr><td align="center" width="25%"><a href="docs/linkedin/05-evidence.png"><img src="docs/linkedin/05-evidence.png" alt="Evidence" width="100%"></a><br><sub>Evidence</sub></td><td align="center" width="25%"><a href="docs/linkedin/06-queries.png"><img src="docs/linkedin/06-queries.png" alt="Query inspector" width="100%"></a><br><sub>Query inspector</sub></td><td align="center" width="25%"><a href="docs/linkedin/07-numbers.png"><img src="docs/linkedin/07-numbers.png" alt="Measured accuracy" width="100%"></a><br><sub>Measured accuracy</sub></td><td></td></tr>
+</table>
+
 ```
  Incident (service, start, end, symptom)
         │
